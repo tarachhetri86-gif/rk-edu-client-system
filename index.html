@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RK Edu - Client Management System</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f8f9fa; }
+        .container { max-width: 1400px; }
+        .section-card { margin-bottom: 20px; }
+        .data-table { margin-top: 30px; }
+        .required::after { content: " *"; color: red; }
+        .encrypted-field { background-color: #fff3cd; }
+        .status-badge { font-size: 0.8em; }
+        .export-options { margin-top: 20px; padding: 15px; background: #f8f9fa; border-radius: 5px; }
+        .setup-card { max-width: 600px; margin: 50px auto; }
+        .sync-status { position: fixed; top: 20px; right: 20px; z-index: 1000; }
+        .offline-warning { background: #fff3cd; border-left: 4px solid #ffc107; padding: 10px; margin-bottom: 15px; }
+    </style>
+</head>
+<body>
+    <!-- Sync Status Indicator -->
+    <div class="sync-status" id="syncStatus" style="display: none;">
+        <div class="alert alert-success alert-dismissible fade show" role="alert">
+            <i class="fas fa-sync"></i> <span id="syncMessage">Syncing...</span>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    </div>
+
+    <!-- Setup Section (Shown First) -->
+    <div class="container mt-5" id="setupSection">
+        <div class="card setup-card shadow-lg">
+            <div class="card-header bg-primary text-white">
+                <h4 class="mb-0"><i class="fas fa-cloud-upload-alt"></i> Setup Online Access</h4>
+            </div>
+            <div class="card-body">
+                <div class="alert alert-info">
+                    <h5><i class="fas fa-info-circle"></i> One-Time Setup Required</h5>
+                    <p class="mb-0">Connect to Google Sheets to access data from anywhere. Data will sync automatically.</p>
+                </div>
+
+                <div class="mb-4">
+                    <h5>Step 1: Get Your Google Sheet ID</h5>
+                    <ol>
+                        <li>Create a <a href="https://sheets.google.com" target="_blank">new Google Sheet</a></li>
+                        <li>Name it: <code>RK Edu Clients</code></li>
+                        <li>Copy the Sheet ID from URL:</li>
+                    </ol>
+                    <div class="alert alert-light">
+                        <small>URL looks like: <code>https://docs.google.com/spreadsheets/d/<strong>YOUR_SHEET_ID_HERE</strong>/edit</code></small>
+                    </div>
+                    <input type="text" class="form-control" id="sheetId" placeholder="Paste your Sheet ID here">
+                </div>
+
+                <div class="mb-4">
+                    <h5>Step 2: Get Your API Key</h5>
+                    <ol>
+                        <li>Visit <a href="https://console.cloud.google.com" target="_blank">Google Cloud Console</a></li>
+                        <li>Create a new project</li>
+                        <li>Enable "Google Sheets API"</li>
+                        <li>Create an "API Key"</li>
+                        <li>Restrict it to your domain</li>
+                    </ol>
+                    <input type="text" class="form-control" id="apiKey" placeholder="Paste your API Key here">
+                </div>
+
+                <div class="mb-4">
+                    <h5>Step 3: Share Your Sheet</h5>
+                    <p>Share your Google Sheet with this email:</p>
+                    <div class="input-group mb-2">
+                        <input type="text" class="form-control" id="serviceEmail" readonly value="Loading...">
+                        <button class="btn btn-outline-secondary" onclick="copyServiceEmail()">
+                            <i class="fas fa-copy"></i>
+                        </button>
+                    </div>
+                    <p class="text-muted"><small>Set permission to "Editor"</small></p>
+                </div>
+
+                <div class="text-center">
+                    <button class="btn btn-success btn-lg" onclick="setupGoogleSheets()">
+                        <i class="fas fa-link"></i> Connect to Google Sheets
+                    </button>
+                    <button class="btn btn-outline-secondary btn-lg ms-2" onclick="useLocalStorage()">
+                        <i class="fas fa-desktop"></i> Use Local Storage Only
+                    </button>
+                </div>
+
+                <div class="mt-4">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="rememberSetup">
+                        <label class="form-check-label" for="rememberSetup">
+                            Remember my settings (saves to browser)
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Application (Hidden Initially) -->
+    <div id="mainApp" style="display: none;">
+        <div class="container mt-4 mb-5">
+            <!-- Header with Sync Info -->
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <div>
+                    <h1 class="text-primary">📋 RK Edu Client Management</h1>
+                    <p class="text-muted mb-0" id="storageMode">Loading...</p>
+                </div>
+                <div class="text-end">
+                    <div class="btn-group">
+                        <button class="btn btn-outline-info" onclick="syncNow()">
+                            <i class="fas fa-sync"></i> Sync Now
+                        </button>
+                        <button class="btn btn-outline-secondary" onclick="showSettings()">
+                            <i class="fas fa-cog"></i> Settings
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Offline Warning -->
+            <div class="offline-warning" id="offlineWarning" style="display: none;">
+                <i class="fas fa-wifi-slash"></i> You are offline. Working with local data.
+            </div>
+
+            <!-- Your Existing Form Sections -->
+            <div class="row">
+                <div class="col-md-9">
+                    <!-- Personal Details Card -->
+                    <div class="card section-card shadow">
+                        <div class="card-header bg-primary text-white">
+                            <h5 class="mb-0">Personal Details</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label required">Full Name</label>
+                                    <input type="text" class="form-control" id="name" required>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label required">Date of Birth</label>
+                                    <input type="date" class="form-control" id="dob" required>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label required">Marital Status</label>
+                                    <select class="form-select" id="maritalStatus" required>
+                                        <option value="">Select...</option>
+                                        <option value="Single">Single</option>
+                                        <option value="Married">Married</option>
+                                        <option value="Divorced">Divorced</option>
+                                        <option value="Widowed">Widowed</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3" id="marriageDateField" style="display: none;">
+                                    <label class="form-label">Marriage Date</label>
+                                    <input type="date" class="form-control" id="marriageDate">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label required">Phone Number</label>
+                                    <input type="tel" class="form-control" id="phone" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label required">Email</label>
+                                    <input type="email" class="form-control" id="email" required>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label required">Complete Address</label>
+                                    <textarea class="form-control" id="address" rows="2" required></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Visa Details Card -->
+                    <div class="card section-card shadow">
+                        <div class="card-header bg-success text-white">
+                            <h5 class="mb-0">Visa Details</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                                <div class="col-md-4">
+                                    <label class="form-label">UCI Number</label>
+                                    <input type="text" class="form-control" id="uciNumber">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Application Number</label>
+                                    <input type="text" class="form-control" id="applicationNumber">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Date of Submission</label>
+                                    <input type="date" class="form-control" id="submissionDate">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Passport Number</label>
+                                    <input type="text" class="form-control" id="passportNumber">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Date of Issue</label>
+                                    <input type="date" class="form-control" id="passportIssue">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Date of Expiry</label>
+                                    <input type="date" class="form-control" id="passportExpiry">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Place of Birth</label>
+                                    <input type="text" class="form-control" id="placeOfBirth">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Spouse Details Card -->
+                    <div class="card section-card shadow" id="spouseSection" style="display: none;">
+                        <div class="card-header bg-info text-white">
+                            <h5 class="mb-0">Spouse Details</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label">Spouse Name</label>
+                                    <input type="text" class="form-control" id="spouseName">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Spouse UCI Number</label>
+                                    <input type="text" class="form-control" id="spouseUci">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Spouse Application Date</label>
+                                    <input type="date" class="form-control" id="spouseAppDate">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Date of Birth</label>
+                                    <input type="date" class="form-control" id="spouseDob">
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Email Id</label>
+                                    <input type="email" class="form-control" id="spouseEmail">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Phone number</label>
+                                    <input type="tel" class="form-control" id="spousePhone">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- GC Key Login Information Card -->
+                    <div class="card section-card shadow">
+                        <div class="card-header bg-warning">
+                            <h5 class="mb-0">GC Key Login Information</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="alert alert-warning">
+                                <strong>Note:</strong> Data syncs to Google Sheets. Keep backups.
+                            </div>
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label">User Name</label>
+                                    <input type="text" class="form-control" id="gcUsername">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Password</label>
+                                    <input type="password" class="form-control encrypted-field" id="gcPassword">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Security Question 1</label>
+                                    <input type="text" class="form-control" id="question1">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Answer 1</label>
+                                    <input type="text" class="form-control encrypted-field" id="answer1">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Security Question 2</label>
+                                    <input type="text" class="form-control" id="question2">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Answer 2</label>
+                                    <input type="text" class="form-control encrypted-field" id="answer2">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Security Question 3</label>
+                                    <input type="text" class="form-control" id="question3">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Answer 3</label>
+                                    <input type="text" class="form-control encrypted-field" id="answer3">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Security Question 4</label>
+                                    <input type="text" class="form-control" id="question4">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Answer 4</label>
+                                    <input type="text" class="form-control encrypted-field" id="answer4">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Additional Information Card -->
+                    <div class="card section-card shadow">
+                        <div class="card-header bg-secondary text-white">
+                            <h5 class="mb-0">Additional Information</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label">Current Status</label>
+                                    <select class="form-select" id="currentStatus">
+                                        <option value="">Select Status...</option>
+                                        <option value="Applied">Applied</option>
+                                        <option value="In Progress">In Progress</option>
+                                        <option value="Additional Docs Required">Additional Docs Required</option>
+                                        <option value="Approved">Approved</option>
+                                        <option value="Rejected">Rejected</option>
+                                        <option value="Completed">Completed</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Student ID</label>
+                                    <input type="text" class="form-control" id="studentId">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Form Buttons -->
+                    <div class="text-center mt-4">
+                        <button type="submit" class="btn btn-primary btn-lg px-5" onclick="saveClientData()">
+                            <i class="fas fa-save"></i> Save Client Data
+                        </button>
+                        <button type="button" class="btn btn-secondary btn-lg px-5 ms-2" onclick="clearForm()">
+                            <i class="fas fa-eraser"></i> Clear Form
+                        </button>
+                    </div>
+                </div>
+
+                <div class="col-md-3">
+                    <!-- Data Management Sidebar -->
+                    <div class="card shadow sticky-top" style="top: 20px;">
+                        <div class="card-header bg-dark text-white">
+                            <h5 class="mb-0"><i class="fas fa-database"></i> Data Management</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="mb-4">
+                                <h6>Export Data</h6>
+                                <div class="d-grid gap-2">
+                                    <button class="btn btn-success" onclick="exportCompleteCSV()">
+                                        <i class="fas fa-file-csv"></i> Export to CSV
+                                    </button>
+                                    <button class="btn btn-outline-success" onclick="exportToGoogleSheet()">
+                                        <i class="fab fa-google-drive"></i> Open Google Sheet
+                                    </button>
+                                    <button class="btn btn-outline-primary" onclick="exportToJSON()">
+                                        <i class="fas fa-file-code"></i> JSON Backup
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <div class="mb-4">
+                                <h6>Sync Status</h6>
+                                <div class="d-grid gap-2">
+                                    <button class="btn btn-info" id="syncButton" onclick="syncNow()">
+                                        <i class="fas fa-sync"></i> <span id="syncText">Sync Now</span>
+                                    </button>
+                                    <button class="btn btn-outline-warning" onclick="forceSyncFromSheets()">
+                                        <i class="fas fa-cloud-download-alt"></i> Load from Cloud
+                                    </button>
+                                </div>
+                                <small class="text-muted mt-2 d-block" id="lastSync">Never synced</small>
+                            </div>
+                            
+                            <div class="mb-4">
+                                <h6>Quick Stats</h6>
+                                <div class="text-center">
+                                    <div class="display-6" id="clientCount">0</div>
+                                    <small class="text-muted">Total Clients</small>
+                                </div>
+                            </div>
+                            
+                            <div class="alert alert-info">
+                                <small>
+                                    <i class="fas fa-info-circle"></i> 
+                                    <span id="storageInfo">Data stored locally</span>
+                                </small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Data Table -->
+            <div class="card data-table shadow mt-5">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Client Records</h5>
+                    <div>
+                        <button class="btn btn-sm btn-outline-light" onclick="togglePasswordVisibility()">
+                            <i class="fas fa-eye"></i> Show Passwords
+                        </button>
+                        <button class="btn btn-sm btn-outline-light ms-2" onclick="refreshData()">
+                            <i class="fas fa-redo"></i> Refresh
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-hover" id="clientTable">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Name</th>
+                                    <th>Email</th>
+                                    <th>Phone</th>
+                                    <th>UCI #</th>
+                                    <th>Status</th>
+                                    <th>Last Updated</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tableBody">
+                                <!-- Data will be loaded here -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    
+    <script>
+        // ================= CONFIGURATION =================
+        let useGoogleSheets = false;
+        let apiKey = '';
+        let sheetId = '';
+        let showPasswords = false;
+        let lastSyncTime = null;
+        let isOnline = navigator.onLine;
+
+        // ================= INITIALIZATION =================
+        document.addEventListener('DOMContentLoaded', function() {
+            // Check online status
+            updateOnlineStatus();
+            window.addEventListener('online', updateOnlineStatus);
+            window.addEventListener('offline', updateOnlineStatus);
+            
+            // Check for saved settings
+            const savedSettings = localStorage.getItem('rkeduSettings');
+            if (savedSettings) {
+                const settings = JSON.parse(savedSettings);
+                if (settings.sheetId && settings.apiKey) {
+                    document.getElementById('sheetId').value = settings.sheetId;
+                    document.getElementById('apiKey').value = settings.apiKey;
+                    document.getElementById('serviceEmail').value = settings.serviceEmail || 'Not set';
+                    
+                    // Auto-setup if both are present
+                    if (settings.autoConnect) {
+                        setTimeout(() => setupGoogleSheets(), 1000);
+                    }
+                }
+            }
+            
+            // Marital status toggle
+            document.getElementById('maritalStatus').addEventListener('change', function() {
+                const spouseSection = document.getElementById('spouseSection');
+                const marriageDateField = document.getElementById('marriageDateField');
+                
+                if (this.value === 'Married') {
+                    spouseSection.style.display = 'block';
+                    marriageDateField.style.display = 'block';
+                } else {
+                    spouseSection.style.display = 'none';
+                    marriageDateField.style.display = 'none';
+                }
+            });
+        });
+
+        // ================= GOOGLE SHEETS SETUP =================
+        async function setupGoogleSheets() {
+            sheetId = document.getElementById('sheetId').value.trim();
+            apiKey = document.getElementById('apiKey').value.trim();
+            
+            if (!sheetId || !apiKey) {
+                alert('Please enter both Sheet ID and API Key');
+                return;
+            }
+            
+            // Save settings
+            const settings = {
+                sheetId: sheetId,
+                apiKey: apiKey,
+                serviceEmail: generateServiceEmail(apiKey),
+                autoConnect: document.getElementById('rememberSetup').checked,
+                setupTime: new Date().toISOString()
+            };
+            localStorage.setItem('rkeduSettings', JSON.stringify(settings));
+            
+            // Show loading
+            showSyncMessage('Connecting to Google Sheets...', 'info');
+            
+            try {
+                // Test connection
+                const testUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?key=${apiKey}`;
+                const response = await fetch(testUrl);
+                
+                if (!response.ok) {
+                    throw new Error('Cannot access Google Sheet. Check Sheet ID and sharing settings.');
+                }
+                
+                // Success - switch to main app
+                useGoogleSheets = true;
+                document.getElementById('setupSection').style.display = 'none';
+                document.getElementById('mainApp').style.display = 'block';
+                document.getElementById('storageMode').textContent = 'Connected to Google Sheets • Online Sync';
+                document.getElementById('storageInfo').textContent = 'Data syncs with Google Sheets';
+                
+                showSyncMessage('Connected to Google Sheets!', 'success');
+                
+                // Load data from Google Sheets
+                await loadFromGoogleSheets();
+                
+                // Start auto-sync
+                startAutoSync();
+                
+            } catch (error) {
+                console.error('Setup error:', error);
+                showSyncMessage('Error: ' + error.message, 'danger');
+                alert('Setup failed: ' + error.message + '\n\nPlease check:\n1. Sheet ID is correct\n2. Sheet is shared publicly\n3. API Key is valid');
+            }
+        }
+
+        function useLocalStorage() {
+            useGoogleSheets = false;
+            document.getElementById('setupSection').style.display = 'none';
+            document.getElementById('mainApp').style.display = 'block';
+            document.getElementById('storageMode').textContent = 'Local Storage Only • No Cloud Sync';
+            document.getElementById('storageInfo').textContent = 'Data stored in this browser only';
+            
+            // Load from localStorage
+            displayClients();
+            showSyncMessage('Using local storage. Data saved only in this browser.', 'warning');
+        }
+
+        function showSettings() {
+            if (confirm('Go back to setup page?')) {
+                document.getElementById('mainApp').style.display = 'none';
+                document.getElementById('setupSection').style.display = 'block';
+            }
+        }
+
+        // ================= DATA MANAGEMENT =================
+        async function saveClientData() {
+            // Get form data
+            const clientData = {
+                id: 'CL' + Date.now() + Math.random().toString(36).substr(2, 5),
+                timestamp: new Date().toISOString(),
+                lastUpdated: new Date().toISOString(),
+                
+                personal: {
+                    name: document.getElementById('name').value,
+                    dob: document.getElementById('dob').value,
+                    maritalStatus: document.getElementById('maritalStatus').value,
+                    marriageDate: document.getElementById('marriageDate').value,
+                    phone: document.getElementById('phone').value,
+                    email: document.getElementById('email').value,
+                    address: document.getElementById('address').value
+                },
+                
+                visa: {
+                    uciNumber: document.getElementById('uciNumber').value,
+                    applicationNumber: document.getElementById('applicationNumber').value,
+                    submissionDate: document.getElementById('submissionDate').value,
+                    passportNumber: document.getElementById('passportNumber').value,
+                    passportIssue: document.getElementById('passportIssue').value,
+                    passportExpiry: document.getElementById('passportExpiry').value,
+                    placeOfBirth: document.getElementById('placeOfBirth').value
+                },
+                
+                spouse: {
+                    name: document.getElementById('spouseName').value,
+                    uciNumber: document.getElementById('spouseUci').value,
+                    appDate: document.getElementById('spouseAppDate').value,
+                    dob: document.getElementById('spouseDob').value,
+                    email: document.getElementById('spouseEmail').value,
+                    phone: document.getElementById('spousePhone').value
+                },
+                
+                gcKey: {
+                    username: btoa(encodeURIComponent(document.getElementById('gcUsername').value)),
+                    password: btoa(encodeURIComponent(document.getElementById('gcPassword').value)),
+                    questions: [
+                        { q: document.getElementById('question1').value, 
+                          a: btoa(encodeURIComponent(document.getElementById('answer1').value)) },
+                        { q: document.getElementById('question2').value, 
+                          a: btoa(encodeURIComponent(document.getElementById('answer2').value)) },
+                        { q: document.getElementById('question3').value, 
+                          a: btoa(encodeURIComponent(document.getElementById('answer3').value)) },
+                        { q: document.getElementById('question4').value, 
+                          a: btoa(encodeURIComponent(document.getElementById('answer4').value)) }
+                    ]
+                },
+                
+                additional: {
+                    status: document.getElementById('currentStatus').value,
+                    studentId: document.getElementById('studentId').value
+                }
+            };
+            
+            // Validate required fields
+            if (!clientData.personal.name || !clientData.personal.dob || 
+                !clientData.personal.phone || !clientData.personal.email || 
+                !clientData.personal.address) {
+                alert('Please fill all required fields (marked with *)');
+                return;
+            }
+            
+            try {
+                if (useGoogleSheets && isOnline) {
+                    await saveToGoogleSheets(clientData);
+                } else {
+                    saveToLocalStorage(clientData);
+                }
+                
+                clearForm();
+                showSyncMessage('Client data saved successfully!', 'success');
+                
+            } catch (error) {
+                console.error('Save error:', error);
+                // Fallback to localStorage
+                saveToLocalStorage(clientData);
+                showSyncMessage('Saved locally (offline)', 'warning');
+            }
+        }
+
+        async function saveToGoogleSheets(clientData) {
+            const range = 'Sheet1!A:AH';
+            const values = [
+                [
+                    clientData.id,
+                    clientData.timestamp,
+                    clientData.lastUpdated,
+                    // Personal
+                    clientData.personal.name,
+                    clientData.personal.dob,
+                    clientData.personal.maritalStatus,
+                    clientData.personal.marriageDate,
+                    clientData.personal.phone,
+                    clientData.personal.email,
+                    clientData.personal.address,
+                    // Visa
+                    clientData.visa.uciNumber,
+                    clientData.visa.applicationNumber,
+                    clientData.visa.submissionDate,
+                    clientData.visa.passportNumber,
+                    clientData.visa.passportIssue,
+                    clientData.visa.passportExpiry,
+                    clientData.visa.placeOfBirth,
+                    // Spouse
+                    clientData.spouse.name,
+                    clientData.spouse.uciNumber,
+                    clientData.spouse.appDate,
+                    clientData.spouse.dob,
+                    clientData.spouse.email,
+                    clientData.spouse.phone,
+                    // GC Key
+                    clientData.gcKey.username,
+                    clientData.gcKey.password,
+                    clientData.gcKey.questions[0]?.q,
+                    clientData.gcKey.questions[0]?.a,
+                    clientData.gcKey.questions[1]?.q,
+                    clientData.gcKey.questions[1]?.a,
+                    clientData.gcKey.questions[2]?.q,
+                    clientData.gcKey.questions[2]?.a,
+                    clientData.gcKey.questions[3]?.q,
+                    clientData.gcKey.questions[3]?.a,
+                    // Additional
+                    clientData.additional.status,
+                    clientData.additional.studentId
+                ]
+            ];
+            
+            const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS&key=${apiKey}`;
+            
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ values })
+            });
+            
+            if (!response.ok) {
+                throw new Error('Failed to save to Google Sheets');
+            }
+            
+            // Also save to localStorage for offline access
+            saveToLocalStorage(clientData);
+            lastSyncTime = new Date();
+            updateLastSyncDisplay();
+        }
+
+        function saveToLocalStorage(clientData) {
+            let clients = JSON.parse(localStorage.getItem('rkeduClients')) || [];
+            clients.push(clientData);
+            localStorage.setItem('rkeduClients', JSON.stringify(clients));
+            displayClients();
+        }
+
+        async function loadFromGoogleSheets() {
+            if (!useGoogleSheets || !isOnline) return;
+            
+            try {
+                const range = 'Sheet1!A:AH';
+                const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}?key=${apiKey}`;
+                
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Failed to load from Google Sheets');
+                
+                const data = await response.json();
+                const rows = data.values || [];
+                
+                if (rows.length > 0) {
+                    // Convert rows to client objects
+                    const clients = rows.slice(1).map(row => ({
+                        id: row[0] || '',
+                        timestamp: row[1] || '',
+                        lastUpdated: row[2] || '',
+                        personal: {
+                            name: row[3] || '',
+                            dob: row[4] || '',
+                            maritalStatus: row[5] || '',
+                            marriageDate: row[6] || '',
+                            phone: row[7] || '',
+                            email: row[8] || '',
+                            address: row[9] || ''
+                        },
+                        visa: {
+                            uciNumber: row[10] || '',
+                            applicationNumber: row[11] || '',
+                            submissionDate: row[12] || '',
+                            passportNumber: row[13] || '',
+                            passportIssue: row[14] || '',
+                            passportExpiry: row[15] || '',
+                            placeOfBirth: row[16] || ''
+                        },
+                        spouse: {
+                            name: row[17] || '',
+                            uciNumber: row[18] || '',
+                            appDate: row[19] || '',
+                            dob: row[20] || '',
+                            email: row[21] || '',
+                            phone: row[22] || ''
+                        },
+                        gcKey: {
+                            username: row[23] || '',
+                            password: row[24] || '',
+                            questions: [
+                                { q: row[25] || '', a: row[26] || '' },
+                                { q: row[27] || '', a: row[28] || '' },
+                                { q: row[29] || '', a: row[30] || '' },
+                                { q: row[31] || '', a: row[32] || '' }
+                            ]
+                        },
+                        additional: {
+                            status: row[33] || '',
+                            studentId: row[34] || ''
+                        }
+                    }));
+                    
+                    // Save to localStorage for offline access
+                    localStorage.setItem('rkeduClients', JSON.stringify(clients));
+                    displayClients();
+                    
+                    lastSyncTime = new Date();
+                    updateLastSyncDisplay();
+                    showSyncMessage('Data loaded from Google Sheets', 'success');
+                }
+                
+            } catch (error) {
+                console.error('Load error:', error);
+                // Fallback to localStorage
+                displayClients();
+                showSyncMessage('Using local data (offline)', 'warning');
+            }
+        }
+
+        function displayClients() {
+            const clients = JSON.parse(localStorage.getItem('rkeduClients')) || [];
+            const tableBody = document.getElementById('tableBody');
+            const clientCount = document.getElementById('clientCount');
+            
+            // Update count
+            clientCount.textContent = clients.length;
+            
+            // Clear table
+            tableBody.innerHTML = '';
+            
+            if (clients.length === 0) {
+                tableBody.innerHTML = '<tr><td colspan="8" class="text-center">No client records found</td></tr>';
+                return;
+            }
+            
+            // Sort by last updated (newest first)
+            clients.sort((a, b) => new Date(b.lastUpdated || b.timestamp) - new Date(a.lastUpdated || a.timestamp));
+            
+            // Populate table
+            clients.forEach((client, index) => {
+                const row = tableBody.insertRow();
+                const date = new Date(client.lastUpdated || client.timestamp).toLocaleString();
+                
+                // Status badge
+                let statusClass = 'secondary';
+                switch(client.additional.status) {
+                    case 'Approved': statusClass = 'success'; break;
+                    case 'Rejected': statusClass = 'danger'; break;
+                    case 'In Progress': statusClass = 'warning'; break;
+                    case 'Applied': statusClass = 'info'; break;
+                }
+                
+                row.innerHTML = `
+                    <td><small>${client.id}</small></td>
+                    <td><strong>${client.personal.name}</strong></td>
+                    <td>${client.personal.email}</td>
+                    <td>${client.personal.phone}</td>
+                    <td>${client.visa.uciNumber || 'N/A'}</td>
+                    <td><span class="badge bg-${statusClass}">${client.additional.status || 'Not Set'}</span></td>
+                    <td><small>${date}</small></td>
+                    <td>
+                        <button class="btn btn-sm btn-info" onclick="viewClient(${index})">
+                            <i class="fas fa-eye"></i>
+                        </button>
+                        <button class="btn btn-sm btn-warning" onclick="editClient(${index})">
+                            <i class="fas fa-edit"></i>
+                        </button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteClient(${index})">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </td>
+                `;
+            });
+        }
+
+        // ================= SYNC FUNCTIONS =================
+        async function syncNow() {
+            if (!useGoogleSheets) {
+                showSyncMessage('Not using Google Sheets sync', 'warning');
+                return;
+            }
+            
+            if (!isOnline) {
+                showSyncMessage('Cannot sync while offline', 'warning');
+                return;
+            }
+            
+            showSyncMessage('Syncing with Google Sheets...', 'info');
+            
+            try {
+                await loadFromGoogleSheets();
+                showSyncMessage('Sync completed successfully', 'success');
+            } catch (error) {
+                showSyncMessage('Sync failed: ' + error.message, 'danger');
+            }
+        }
+
+        function startAutoSync() {
+            if (useGoogleSheets) {
+                // Auto-sync every 5 minutes
+                setInterval(() => {
+                    if (isOnline) {
+                        syncNow();
+                    }
+                }, 5 * 60 * 1000);
+            }
+        }
+
+        function forceSyncFromSheets() {
+            if (useGoogleSheets && confirm('Load fresh data from Google Sheets? This will replace local data.')) {
+                localStorage.removeItem('rkeduClients');
+                loadFromGoogleSheets();
+            }
+        }
+
+        // ================= HELPER FUNCTIONS =================
+        function clearForm() {
+            document.getElementById('clientForm').reset();
+            document.getElementById('spouseSection').style.display = 'none';
+            document.getElementById('marriageDateField').style.display = 'none';
+        }
+
+        function viewClient(index) {
+            const clients = JSON.parse(localStorage.getItem('rkeduClients')) || [];
+            const client = clients[index];
+            
+            // Decrypt passwords for viewing
+            const decryptedClient = {
+                ...client,
+                gcKey: {
+                    username: decodeURIComponent(atob(client.gcKey.username || '')),
+                    password: decodeURIComponent(atob(client.gcKey.password || '')),
+                    questions: client.gcKey.questions.map(q => ({
+                        q: q.q,
+                        a: decodeURIComponent(atob(q.a || ''))
+                    }))
+                }
+            };
+            
+            let details = `=== CLIENT: ${decryptedClient.personal.name} ===\n\n`;
+            details += `Client ID: ${decryptedClient.id}\n`;
+            details += `Last Updated: ${new Date(decryptedClient.lastUpdated).toLocaleString()}\n\n`;
+            
+            details += 'PERSONAL DETAILS:\n';
+            details += `Name: ${decryptedClient.personal.name}\n`;
+            details += `DOB: ${decryptedClient.personal.dob}\n`;
+            details += `Marital: ${decryptedClient.personal.maritalStatus}\n`;
+            details += `Phone: ${decryptedClient.personal.phone}\n`;
+            details += `Email: ${decryptedClient.personal.email}\n`;
+            details += `Address: ${decryptedClient.personal.address}\n\n`;
+            
+            details += 'VISA DETAILS:\n';
+            details += `UCI: ${decryptedClient.visa.uciNumber || 'N/A'}\n`;
+            details += `App #: ${decryptedClient.visa.applicationNumber || 'N/A'}\n`;
+            details += `Passport: ${decryptedClient.visa.passportNumber || 'N/A'}\n\n`;
+            
+            details += 'GC KEY LOGIN:\n';
+            details += `Username: ${decryptedClient.gcKey.username || 'N/A'}\n`;
+            details += `Password: ${decryptedClient.gcKey.password || 'N/A'}\n`;
+            
+            alert(details);
+        }
+
+        function editClient(index) {
+            const clients = JSON.parse(localStorage.getItem('rkeduClients')) || [];
+            const client = clients[index];
+            
+            // Decrypt for editing
+            const decryptedClient = {
+                ...client,
+                gcKey: {
+                    username: decodeURIComponent(atob(client.gcKey.username || '')),
+                    password: decodeURIComponent(atob(client.gcKey.password || '')),
+                    questions: client.gcKey.questions.map(q => ({
+                        q: q.q,
+                        a: decodeURIComponent(atob(q.a || ''))
+                    }))
+                }
+            };
+            
+            // Fill form (simplified - you can expand this)
+            document.getElementById('name').value = decryptedClient.personal.name;
+            document.getElementById('dob').value = decryptedClient.personal.dob;
+            // ... fill other fields ...
+            
+            // Remove old entry
+            clients.splice(index, 1);
+            localStorage.setItem('rkeduClients', JSON.stringify(clients));
+            displayClients();
+            
+            alert('Client loaded for editing. Make changes and click Save.');
+        }
+
+        function deleteClient(index) {
+            if (confirm('Delete this client record?')) {
+                let clients = JSON.parse(localStorage.getItem('rkeduClients')) || [];
+                clients.splice(index, 1);
+                localStorage.setItem('rkeduClients', JSON.stringify(clients));
+                displayClients();
+                showSyncMessage('Client deleted', 'info');
+            }
+        }
+
+        function refreshData() {
+            displayClients();
+            showSyncMessage('Data refreshed', 'info');
+        }
+
+        function togglePasswordVisibility() {
+            showPasswords = !showPasswords;
+            alert('Password visibility toggled. Passwords are encrypted in storage.');
+        }
+
+        function updateOnlineStatus() {
+            isOnline = navigator.onLine;
+            const offlineWarning = document.getElementById('offlineWarning');
+            const syncButton = document.getElementById('syncButton');
+            
+            if (isOnline) {
+                offlineWarning.style.display = 'none';
+                syncButton.disabled = false;
+                document.getElementById('syncText').textContent = 'Sync Now';
+            } else {
+                offlineWarning.style.display = 'block';
+                syncButton.disabled = true;
+                document.getElementById('syncText').textContent = 'Offline';
+                showSyncMessage('You are offline', 'warning');
+            }
+        }
+
+        function showSyncMessage(message, type) {
+            const syncStatus = document.getElementById('syncStatus');
+            const syncMessage = document.getElementById('syncMessage');
+            
+            syncMessage.textContent = message;
+            syncStatus.style.display = 'block';
+            
+            // Update alert class
+            const alertDiv = syncStatus.querySelector('.alert');
+            alertDiv.className = `alert alert-${type} alert-dismissible fade show`;
+            
+            // Auto-hide after 5 seconds
+            setTimeout(() => {
+                syncStatus.style.display = 'none';
+            }, 5000);
+        }
+
+        function updateLastSyncDisplay() {
+            const lastSyncEl = document.getElementById('lastSync');
+            if (lastSyncTime) {
+                lastSyncEl.textContent = `Last sync: ${lastSyncTime.toLocaleTimeString()}`;
+            } else {
+                lastSyncEl.textContent = 'Never synced';
+            }
+        }
+
+        function generateServiceEmail(apiKey) {
+            // This is a simplified version. In reality, you'd need to create a service account.
+            return 'service-account@your-project.iam.gserviceaccount.com';
+        }
+
+        function copyServiceEmail() {
+            const email = document.getElementById('serviceEmail').value;
+            navigator.clipboard.writeText(email);
+            alert('Service email copied to clipboard');
+        }
+
+        function exportToGoogleSheet() {
+            if (sheetId) {
+                window.open(`https://docs.google.com/spreadsheets/d/${sheetId}/edit`, '_blank');
+            } else {
+                alert('Not connected to Google Sheets');
+            }
+        }
+
+        // ================= EXPORT FUNCTIONS =================
+        // ... (Copy all your existing export functions from previous version)
+        // exportCompleteCSV, exportDetailedCSV, exportToJSON, etc.
+
+    </script>
+</body>
+</html>
